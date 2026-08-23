@@ -1,6 +1,12 @@
 from pydantic import BaseModel, Field
 
 
+class PlatformVariant(BaseModel):
+    platform: str
+    tone: str
+    post: str
+
+
 class AnalysisResult(BaseModel):
     summary: str
     content_type: str
@@ -9,6 +15,7 @@ class AnalysisResult(BaseModel):
     improvement_opportunities: list[str]
     suggested_rewrite: str
     recommended_hashtags: list[str]
+    platform_variants: list[PlatformVariant]
 
 
 class AnalyzeResponse(BaseModel):

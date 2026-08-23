@@ -6,7 +6,7 @@ from collections import Counter
 from urllib import error, request
 
 from app.config import Settings
-from app.schemas.analysis import AnalysisResult
+from app.schemas.analysis import AnalysisResult, PlatformVariant
 
 
 CTA_PATTERNS = [
@@ -47,6 +47,11 @@ STOPWORDS = {
     "about", "into", "their", "there", "would", "could", "should", "were", "been",
     "them", "they", "you", "our", "are", "was", "but", "not", "all", "can",
 }
+PLATFORM_SPECS = [
+    ("LinkedIn", "Professional and credibility-focused"),
+    ("Instagram", "Punchy and creator-friendly"),
+    ("X", "Concise and hook-first"),
+]
 
 
 class GeminiAnalysisError(Exception):
@@ -62,9 +67,10 @@ Return strict JSON with these keys:
 - improvement_opportunities: array of short strings
 - suggested_rewrite: string
 - recommended_hashtags: array of hashtag strings
+- platform_variants: array with 3 objects containing platform, tone, and post
 
 Evaluate opening hook, readability, emotional appeal, call-to-action, clarity, and engagement potential.
-Keep the rewrite concise and social-media ready.
+Keep each variant tailored to the platform style.
 
 Content:
 {content}
@@ -119,18 +125,42 @@ def analyze_with_gemini(text: str, settings: Settings) -> AnalysisResult:
 
 def normalize_analysis(payload: dict) -> AnalysisResult:
     hashtags = [tag if str(tag).startswith("#") else f"#{tag}" for tag in payload.get("recommended_hashtags", [])]
+    content_type = str(payload.get("content_type", "General Promotion")).title()
+    summary = str(payload.get("summary", "Brief social media copy with limited extractable text."))[:220]
+    suggested_rewrite = str(payload.get("suggested_rewrite", ""))[:1000] or "Polish the message with a stronger hook and clearer CTA."
+    normalized_hashtags = hashtags[:5] or ["#SocialMedia", "#ContentMarketing"]
+    platform_variants = normalize_variants(payload.get("platform_variants"), content_type, summary, normalized_hashtags)
+
     return AnalysisResult(
-        summary=str(payload.get("summary", "Brief social media copy with limited extractable text."))[:220],
-        content_type=str(payload.get("content_type", "General Promotion")).title(),
+        summary=summary,
+        content_type=content_type,
         engagement_score=max(0, min(100, int(payload.get("engagement_score", 65)))),
         strengths=_normalize_list(payload.get("strengths"), fallback="Clear core message to build on."),
         improvement_opportunities=_normalize_list(
             payload.get("improvement_opportunities"),
             fallback="Add a stronger hook and call to action.",
         ),
-        suggested_rewrite=str(payload.get("suggested_rewrite", ""))[:1000] or "Polish the message with a stronger hook and clearer CTA.",
-        recommended_hashtags=hashtags[:5] or ["#SocialMedia", "#ContentMarketing"],
+        suggested_rewrite=suggested_rewrite,
+        recommended_hashtags=normalized_hashtags,
+        platform_variants=platform_variants,
     )
+
+
+def normalize_variants(value: object, content_type: str, summary: str, hashtags: list[str]) -> list[PlatformVariant]:
+    if not isinstance(value, list):
+        return build_platform_variants(content_type.lower(), summary, hashtags)
+
+    normalized: list[PlatformVariant] = []
+    for item in value[:3]:
+        if not isinstance(item, dict):
+            continue
+        platform = str(item.get("platform", "")).strip()
+        tone = str(item.get("tone", "")).strip()
+        post = str(item.get("post", "")).strip()
+        if platform and tone and post:
+            normalized.append(PlatformVariant(platform=platform, tone=tone, post=post[:500]))
+
+    return normalized or build_platform_variants(content_type.lower(), summary, hashtags)
 
 
 def _normalize_list(value: object, fallback: str) -> list[str]:
@@ -201,6 +231,7 @@ def analyze_with_heuristics(text: str) -> AnalysisResult:
     summary = summarize(sentences)
     hashtags = build_hashtags(hashtag_candidates, content_type)
     rewrite = rewrite_content(content_type, summary, has_cta, hashtags)
+    platform_variants = build_platform_variants(content_type, summary, hashtags)
 
     if not strengths:
         strengths.append("The content communicates a clear topic to build on.")
@@ -216,6 +247,7 @@ def analyze_with_heuristics(text: str) -> AnalysisResult:
         improvement_opportunities=improvements[:4],
         suggested_rewrite=rewrite,
         recommended_hashtags=hashtags,
+        platform_variants=platform_variants,
     )
 
 
@@ -245,6 +277,37 @@ def build_hashtags(candidates: list[str], content_type: str) -> list[str]:
         if tag not in deduped:
             deduped.append(tag)
     return deduped[:5] or ["#ContentMarketing", "#SocialMedia"]
+
+
+def build_platform_variants(content_type: str, summary: str, hashtags: list[str]) -> list[PlatformVariant]:
+    shared_tags = " ".join(hashtags[:2])
+    base_summary = summary.rstrip(".")
+    return [
+        PlatformVariant(
+            platform="LinkedIn",
+            tone="Professional and credibility-focused",
+            post=f"{base_summary}. Here is why it matters and what to watch next. {shared_tags}".strip(),
+        ),
+        PlatformVariant(
+            platform="Instagram",
+            tone="Punchy and creator-friendly",
+            post=f"Big update ✨ {base_summary}. Save this and share your take below. {shared_tags}".strip(),
+        ),
+        PlatformVariant(
+            platform="X",
+            tone="Concise and hook-first",
+            post=f"{hook_for_content_type(content_type)} {base_summary}. {shared_tags}".strip()[:280],
+        ),
+    ]
+
+
+def hook_for_content_type(content_type: str) -> str:
+    return {
+        "product announcement": "New drop:",
+        "event promotion": "Worth showing up for:",
+        "educational post": "Quick takeaway:",
+        "brand update": "Team update:",
+    }.get(content_type, "Heads up:")
 
 
 def rewrite_content(content_type: str, summary: str, has_cta: bool, hashtags: list[str]) -> str:
