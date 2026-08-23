@@ -1,3 +1,4 @@
+from typing import List
 from pydantic import BaseModel, Field
 
 
@@ -7,19 +8,25 @@ class PlatformVariant(BaseModel):
     post: str
 
 
+class SentimentBreakdown(BaseModel):
+    positive: float = Field(..., ge=0, le=1)
+    neutral: float = Field(..., ge=0, le=1)
+    negative: float = Field(..., ge=0, le=1)
+
+
 class AnalysisResult(BaseModel):
-    summary: str
+    engagement_score: int = Field(..., ge=0, le=100)
     content_type: str
-    engagement_score: int = Field(ge=0, le=100)
-    strengths: list[str]
-    improvement_opportunities: list[str]
+    summary: str
+    strengths: List[str]
+    improvement_opportunities: List[str]
     suggested_rewrite: str
-    recommended_hashtags: list[str]
-    platform_variants: list[PlatformVariant]
+    recommended_hashtags: List[str]
+    platform_variants: List[PlatformVariant]
 
 
-class AnalyzeResponse(BaseModel):
+class AnalysisResponse(BaseModel):
+    status: str = "success"
     file_name: str
-    file_type: str
     extracted_text: str
     analysis: AnalysisResult

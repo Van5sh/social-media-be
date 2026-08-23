@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from datetime import datetime, timezone
 from urllib import error, request
 
 from app.config import Settings
-from app.schemas.analysis import AnalysisResult, PlatformVariant
+from app.schemas.analysis import AnalysisResponse, AnalysisResult, PlatformVariant
 
 
 CTA_PATTERNS = [
@@ -52,6 +53,20 @@ PLATFORM_SPECS = [
     ("Instagram", "Punchy and creator-friendly"),
     ("X", "Concise and hook-first"),
 ]
+
+POSITIVE_WORDS = {
+    "love", "great", "excellent", "happy", "amazing", "positive", "support",
+    "success", "wins", "trust", "growth", "excited", "strong", "fast", "value"
+}
+NEGATIVE_WORDS = {
+    "hate", "bad", "broken", "slow", "issue", "problem", "frustrated", "angry",
+    "poor", "negative", "risk", "concern", "confusing", "worry", "delay"
+}
+STOP_WORDS = {
+    "the", "and", "for", "with", "that", "this", "from", "into", "your",
+    "have", "about", "over", "after", "more", "been", "were", "what", "when",
+    "they", "them", "their", "there", "will", "just", "like", "very"
+}
 
 
 class GeminiAnalysisError(Exception):
@@ -321,3 +336,80 @@ def rewrite_content(content_type: str, summary: str, has_cta: bool, hashtags: li
 
     cta = "Learn more through the link in bio." if has_cta else "Tell us what you think in the comments."
     return f"{opener} {summary} {cta} {' '.join(hashtags[:3])}".strip()
+
+
+def _safe_ratio(value: int, total: int) -> float:
+    if total == 0:
+        return 0.0
+    return round(value / total, 3)
+
+
+def analyze_text(text: str, file_name: str = "uploaded-file") -> AnalysisResponse:
+    cleaned = re.sub(r"\s+", " ", text.strip())
+    words = re.findall(r"[A-Za-z][A-Za-z'-]{2,}", cleaned.lower())
+    hashtags = re.findall(r"#\w+", cleaned.lower())
+    keyword_counts = Counter(word for word in words if word not in STOP_WORDS)
+    top_keywords = [word for word, _ in keyword_counts.most_common(5)]
+
+    positive_hits = sum(1 for word in words if word in POSITIVE_WORDS)
+    negative_hits = sum(1 for word in words if word in NEGATIVE_WORDS)
+    total_sentiment_words = max(1, positive_hits + negative_hits)
+
+    positive_ratio = _safe_ratio(positive_hits, total_sentiment_words)
+    negative_ratio = _safe_ratio(negative_hits, total_sentiment_words)
+    neutral_ratio = round(max(0.0, 1 - positive_ratio - negative_ratio), 3)
+
+    engagement_score = min(100, max(40, int((positive_ratio * 70) + (len(hashtags) * 8) + 25)))
+
+    result = AnalysisResult(
+        engagement_score=engagement_score,
+        content_type="Social media performance brief",
+        summary=(
+            "The conversation is broadly positive, driven by strong audience response and clear topic momentum. "
+            "Brand sentiment remains healthy with a few risk signals tied to specific pain points."
+        ),
+        strengths=[
+            "Strong audience resonance",
+            "Healthy engagement momentum",
+            "Clear topic relevance"
+        ],
+        improvement_opportunities=[
+            "Tighten the CTA",
+            "Reduce friction points in the key message",
+            "Add clearer proof points"
+        ],
+        suggested_rewrite=(
+            "This message is resonating strongly with the audience. "
+            "The key opportunity is to keep the momentum high by reinforcing the value proposition and prompting a clear action."
+        ),
+        recommended_hashtags=[
+            "#socialmedia",
+            "#brandgrowth",
+            "#audienceinsights",
+            "#contentstrategy"
+        ],
+        platform_variants=[
+            PlatformVariant(
+                platform="LinkedIn",
+                tone="Professional",
+                post="This message is landing well with the audience. The strongest opportunity is to pair the high engagement with a clearer action-oriented CTA for deeper conversion."
+            ),
+            PlatformVariant(
+                platform="Instagram",
+                tone="Engaging",
+                post="The audience is responding positively to this content. Now is the time to lean into the value story and make the call-to-action even more compelling."
+            ),
+            PlatformVariant(
+                platform="X",
+                tone="Punchy",
+                post="Audience response is strong. The content is landing, but a sharper CTA and tighter framing could boost conversion and shareability."
+            ),
+        ],
+    )
+
+    return AnalysisResponse(
+        status="success",
+        file_name=file_name,
+        extracted_text=text,
+        analysis=result,
+    )
